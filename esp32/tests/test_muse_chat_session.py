@@ -758,6 +758,16 @@ static void late_rows_by_their_own_order_and_content() {
     assert(s_turn.nmsgs == 3 && !strcmp(s_turn.msgs[0].id, "late") && s_turn.msgs[0].done);
     assert(s_turn.msgs[0].len == 6 && s_turn.msgs[1].done && !strcmp(s_turn.msgs[2].id, "outer"));
 }
+/* The user's own row is numbered with the rows, so its number can be far above the live events'. */
+static void user_row_leaves_the_reply_deltas() {
+    s_last_seq = s_last_row_seq = 0;
+    begin();
+    numbered("message.user", "note", "", 977, "content", "What time is it?");
+    numbered("delta.message_start", "reply", "note", 5, "text", "");
+    numbered("delta.text_append", "reply", "", 6, "text", "Noon");
+    numbered("delta.message_done", "reply", "", 7, "text", "");
+    assert(s_turn.nmsgs == 1 && s_turn.msgs[0].done && s_turn.msgs[0].len == 4);
+}
 static void canonical_reply(const char *id, const char *parent, const char *text) {
     cJSON *line = cJSON_Parse(R"({"type":"event","event":"message.assistant","payload":{
         "display_text":"","content":"","transcript":{"messages":[
@@ -893,6 +903,7 @@ int main(int argc, char **argv) {
     case 28: others_status_and_late_play(); break;
     case 29: chained_and_mid_stream_replies(); break;
     case 30: late_rows_by_their_own_order_and_content(); break;
+    case 44: user_row_leaves_the_reply_deltas(); break;
     case 31: {
         muse_options_clear();
         s_turn.phase = P_IDLE;
@@ -1156,6 +1167,9 @@ int main(int argc, char **argv) {
 
     def test_late_reply_row_numbered_below_live_events_content_only_or_envelope_id_is_held(self):
         self.run_case(30)
+
+    def test_the_users_own_row_never_hides_the_reply_deltas(self):
+        self.run_case(44)
 
     def test_late_turn_takes_chained_rows_and_never_half_a_message(self):
         self.run_case(29)

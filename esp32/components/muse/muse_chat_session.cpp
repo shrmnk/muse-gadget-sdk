@@ -2426,7 +2426,10 @@ static void on_event(cJSON *line)
     const char *event = cJSON_GetStringValue(cJSON_GetObjectItem(line, "event")) ?: "";
     cJSON *seq = cJSON_GetObjectItem(line, "seq");
     if (cJSON_IsNumber(seq)) {
-        int64_t &last = strcmp(event, "message.assistant") ? s_last_seq : s_last_row_seq;
+        /* Message rows, the user's as well as the assistant's, are numbered in the chat's own order,
+         * apart from live events: a user row's seq mustn't make the reply's deltas look like repeats. */
+        bool row = !strcmp(event, "message.assistant") || !strcmp(event, "message.user");
+        int64_t &last = row ? s_last_row_seq : s_last_seq;
         int64_t v = (int64_t)seq->valuedouble;
         if (v > 0 && v <= last) {
             return;
