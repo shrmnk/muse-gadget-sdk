@@ -3780,15 +3780,13 @@ extern "C" size_t muse_hatch_turn_read(int16_t *pcm, size_t frames, int wait_ms)
     return xStreamBufferReceive(s_out, pcm, frames * sizeof(int16_t), pdMS_TO_TICKS(wait_ms)) / sizeof(int16_t);
 }
 
-/* Bench test: decodes the embedded test_reply.mp3 exactly as a reply is decoded. */
-static size_t mp3_selftest(int16_t **pcm_out)
+/* Decodes an MP3 in memory to MIC_RATE mono, at most cap samples, exactly as a
+ * reply is decoded. The caller frees *pcm_out (NULL if nothing was allocated). */
+static size_t mp3_decode_buf(const uint8_t *mp3_start, size_t len, size_t cap, int16_t **pcm_out)
 {
-    extern const uint8_t mp3_start[] asm("_binary_test_reply_mp3_start");
-    extern const uint8_t mp3_end[] asm("_binary_test_reply_mp3_end");
-    size_t len = mp3_end - mp3_start;
+    *pcm_out = nullptr;
     mp3dec_t *dec = (mp3dec_t *)psram_alloc(sizeof(mp3dec_t));
     int16_t *pcm = (int16_t *)psram_alloc(MINIMP3_MAX_SAMPLES_PER_FRAME * sizeof(int16_t));
-    size_t cap = MIC_RATE * 10;
     int16_t *out = (int16_t *)psram_alloc(cap * sizeof(int16_t));
     if (!dec || !pcm || !out) {
         free(dec);
@@ -3826,12 +3824,51 @@ static size_t mp3_selftest(int16_t **pcm_out)
         }
         n += resample(&rs, pcm, samples, out + n);
     }
-    ESP_LOGI(TAG, "mp3 selftest: %u bytes, %d frames at %d Hz -> %u samples (%.2f s) in %lld ms",
+    ESP_LOGI(TAG, "mp3 decode: %u bytes, %d frames at %d Hz -> %u samples (%.2f s) in %lld ms",
              (unsigned)len, frames, rate, (unsigned)n, n / (double)MIC_RATE, (now_us() - t0) / 1000);
     free(dec);
     free(pcm);
     *pcm_out = out;
     return n;
+}
+
+/* Bench test: decodes the embedded test_reply.mp3 exactly as a reply is decoded. */
+static size_t mp3_selftest(int16_t **pcm_out)
+{
+    extern const uint8_t mp3_start[] asm("_binary_test_reply_mp3_start");
+    extern const uint8_t mp3_end[] asm("_binary_test_reply_mp3_end");
+    return mp3_decode_buf(mp3_start, (size_t)(mp3_end - mp3_start), MIC_RATE * 10, pcm_out);
+}
+
+struct decode_t {
+    TaskHandle_t caller;
+    const uint8_t *mp3;
+    size_t len, cap;
+    int16_t *pcm;
+    size_t n;
+};
+
+/* sound.play (main/sound_play.c): an MP3 in memory to MIC_RATE mono on a task
+ * with minimp3's stack, as muse_hatch_mp3_selftest() does. Caller frees *pcm_out. */
+extern "C" size_t muse_chat_mp3_decode(const uint8_t *mp3, size_t len, size_t max_frames, int16_t **pcm_out)
+{
+    decode_t d = { xTaskGetCurrentTaskHandle(), mp3, len, max_frames, nullptr, 0 };
+    *pcm_out = nullptr;
+    auto body = [](void *arg) {
+        auto *d = (decode_t *)arg;
+        d->n = mp3_decode_buf(d->mp3, d->len, d->cap, &d->pcm);
+        xTaskNotifyGive(d->caller);
+        vTaskSuspend(NULL);   /* the caller deletes it, which frees the PSRAM stack */
+    };
+    TaskHandle_t task;
+    if (xTaskCreatePinnedToCoreWithCaps(body, "mp3_decode", 32 * 1024, &d, 5, &task, 0,
+                                        MALLOC_CAP_SPIRAM) != pdPASS) {
+        return 0;
+    }
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    vTaskDeleteWithCaps(task);
+    *pcm_out = d.pcm;
+    return d.n;
 }
 
 struct selftest_t {

@@ -362,6 +362,10 @@ static volatile float s_monitor_db = -100.0f;
 static volatile bool s_chirp;
 static volatile bool s_loopback;
 static volatile bool s_mp3test;
+/* sound.play: one decoded 16 kHz mono clip waiting to play, owned here once queued. */
+static portMUX_TYPE s_clip_mux = portMUX_INITIALIZER_UNLOCKED;
+static int16_t *volatile s_clip;
+static volatile size_t s_clip_n;
 static atomic_int s_call_view;
 static atomic_bool s_ptt_call;
 static atomic_bool s_shutdown;
@@ -2652,7 +2656,7 @@ static void voice_task(void *arg)
              * does the wake word opt-in. Not muse_wakeword_listening(): it
              * reads false while resting, and briefly after a reply until the
              * wake task applies playback off. */
-            bool rest = asleep && battery && !s_chirp && !s_mp3test && !s_loopback && !client_playing() &&
+            bool rest = asleep && battery && !s_chirp && !s_mp3test && !s_loopback && !s_clip && !client_playing() &&
                         !muse_wakeword_enabled();
 #if HOLD_NOTES
             /* A press goes first: send_held() leaves it queued and returns
@@ -2685,7 +2689,7 @@ static void voice_task(void *arg)
                 muse_state_wait_awake(s_waiting ? HELD_POLL_MS : REST_BACKSTOP_MS);
                 continue;
             }
-            if (s_chirp || s_mp3test || s_loopback) {
+            if (s_chirp || s_mp3test || s_loopback || s_clip) {
                 claim_audio(true);
             }
             if (s_chirp) {
@@ -2700,6 +2704,21 @@ static void voice_task(void *arg)
                 muse_wakeword_set_playback(true);
                 int16_t *pcm = NULL;
                 size_t n = muse_hatch_mp3_selftest(&pcm);
+                for (size_t i = 0; i < n; i += MUSE_AUDIO_CHUNK) {
+                    muse_audio_write(pcm + i, n - i < MUSE_AUDIO_CHUNK ? n - i : MUSE_AUDIO_CHUNK);
+                }
+                free(pcm);
+                muse_wakeword_set_playback(false);
+                pre_reset();
+            }
+            if (s_clip) {
+                taskENTER_CRITICAL(&s_clip_mux);
+                int16_t *pcm = s_clip;
+                size_t n = s_clip_n;
+                s_clip = NULL;
+                taskEXIT_CRITICAL(&s_clip_mux);
+                ESP_LOGI(TAG, "sound.play: %.2f s", n / (double)MUSE_AUDIO_RATE);
+                muse_wakeword_set_playback(true);
                 for (size_t i = 0; i < n; i += MUSE_AUDIO_CHUNK) {
                     muse_audio_write(pcm + i, n - i < MUSE_AUDIO_CHUNK ? n - i : MUSE_AUDIO_CHUNK);
                 }
@@ -3059,6 +3078,25 @@ void muse_voice_request_mp3test(void)
 {
     s_mp3test = true;
     muse_state_nudge();
+}
+
+bool muse_voice_request_clip(int16_t *pcm, size_t frames)
+{
+    if (!pcm || !frames) {
+        return false;
+    }
+    bool queued = false;
+    taskENTER_CRITICAL(&s_clip_mux);
+    if (!s_clip) {
+        s_clip_n = frames;
+        s_clip = pcm;
+        queued = true;
+    }
+    taskEXIT_CRITICAL(&s_clip_mux);
+    if (queued) {
+        muse_state_nudge();
+    }
+    return queued;
 }
 
 bool muse_voice_resting(void)

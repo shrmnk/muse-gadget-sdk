@@ -2289,6 +2289,26 @@ static char *build_register_json(void) {
     }
 #endif
 
+#if CONFIG_MUSE_HATCH
+    {
+        // sound.play (sound_play.h): Muse saves an MP3 on the VM; the gadget
+        // reads it itself (GET /fs/raw ranges), decodes it and plays it.
+        cJSON *sound_required = cJSON_CreateObject();
+        cJSON_AddItemToObject(sound_required, "path",
+                              string_param("Path of the MP3 on this VM, relative to the home folder, "
+                                           "e.g. workspace/chime.mp3."));
+        add_command(commands, "sound.play",
+                    "Play a sound on this gadget's speaker: an MP3 file you saved on this VM. Use it "
+                    "for a chime or alert, a short tune, or to say something out loud (make the "
+                    "speech an MP3 with a text-to-speech tool first). Mono or stereo at any common "
+                    "sample rate, up to 512 KB and 30 seconds. The gadget downloads the file over "
+                    "its own connection, plays it at the user's volume as soon as it isn't talking "
+                    "or listening, and replies with how long it plays; an error says what to fix, "
+                    "for example when the user has muted the speaker.",
+                    sound_required, nullptr);
+        cJSON_AddNumberToObject(cJSON_GetObjectItem(commands, "sound.play"), "timeout_ms", 60000);
+    }
+#endif
 #if CONFIG_MUSE_WASM_APPS
     muse_apps_advertise(commands);   // app.run and app.stop
 #endif

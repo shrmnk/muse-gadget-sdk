@@ -83,6 +83,11 @@ void muse_voice_request_loopback(void);
 /* Bench test: decodes and plays a built-in MP3 reply. */
 void muse_voice_request_mp3test(void);
 
+/* sound.play: plays a decoded 16 kHz mono clip at the current volume when idle,
+ * then frees it (it takes ownership when it returns true). False while another
+ * clip is still waiting. Any task. */
+bool muse_voice_request_clip(int16_t *pcm, size_t frames);
+
 /*
  * A musegadgets client's assistant_state (mg_assistant_state_t), for the
  * face after a BLE turn; idle when it disconnects. Any task.

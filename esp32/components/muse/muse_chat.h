@@ -174,6 +174,8 @@ size_t muse_hatch_turn_read(int16_t *pcm, size_t frames, int wait_ms);
 
 /* Bench test: decodes a built-in MP3 to 16 kHz; caller frees *pcm. Returns frames. */
 size_t muse_hatch_mp3_selftest(int16_t **pcm);
+/* sound.play: decodes an MP3 in memory to 16 kHz mono, at most max_frames samples; the caller frees *pcm. */
+size_t muse_chat_mp3_decode(const uint8_t *mp3, size_t len, size_t max_frames, int16_t **pcm);
 
 /*
  * As muse_hatch_turn_audio, for a note recorded before the turn began: takes
